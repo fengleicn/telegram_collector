@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "telegram-collector"
+dynamic = ["version"]
+description = "Copy photos and videos between Telegram chats with resumable history and live sync."
+readme = "README.md"
+authors = [{name = "fengleicn"}]
+requires-python = ">=3.11"
+dependencies = [
+    "Telethon>=1.46.0,<2",
+    "python-socks[asyncio]>=3.2.2,<4",
+]
+
+[project.urls]
+Homepage = "https://github.com/fengleicn/telegram_collector"
+Issues = "https://github.com/fengleicn/telegram_collector/issues"
+
+[project.scripts]
+tgc = "telegram_collector.__main__:main"
+
+[tool.setuptools]
+packages = ["telegram_collector"]
+
+[tool.setuptools.dynamic]
+version = {attr = "telegram_collector.__version__"}
+
+[tool.ruff]
+line-length = 100
