@@ -6,18 +6,14 @@
 
 ## 安装
 
-需要 Python 3.11 或更高版本。要使用本仓库中的新版命令，请从源码安装。
+需要 Python 3.11 或更高版本。用 pip 从 [PyPI](https://pypi.org/project/telegram-collector/) 安装或升级到最新版本。
 
 ```sh
-git clone https://github.com/fengleicn/telegram_collector.git
-cd telegram_collector
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install .
+python -m pip install --upgrade telegram-collector
 tgc --version
 ```
 
-Windows PowerShell 用户用 `.\.venv\Scripts\Activate.ps1` 激活虚拟环境。也可以用 `python -m telegram_collector` 代替 `tgc`。
+如果终端找不到 `tgc`，可以用 `python -m telegram_collector` 代替，例如 `python -m telegram_collector --version`。
 
 ## 第一次使用
 
@@ -74,11 +70,22 @@ proxy_port = 7890
 
 ## 开发与测试
 
-在已安装项目的虚拟环境中运行以下命令。测试使用临时数据库和离线 Telegram 接口，无需真实账号。
+如需修改源码或运行测试，请克隆仓库并创建虚拟环境。
 
 ```sh
+git clone https://github.com/fengleicn/telegram_collector.git
+cd telegram_collector
+python -m venv .venv
+source .venv/bin/activate
+```
+
+Windows PowerShell 用户请将最后一行换成 `.\.venv\Scripts\Activate.ps1`。
+
+激活虚拟环境后，以可编辑模式安装项目并运行检查。测试使用临时数据库和离线 Telegram 接口，无需真实账号。
+
+```sh
+python -m pip install -e . build twine ruff
 python -m unittest discover -s tests -v
-python -m pip install build twine ruff
 ruff check .
 ruff format --check .
 python -m build
