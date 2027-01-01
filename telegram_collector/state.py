@@ -1,25 +1,63 @@
 """Local progress, isolated by Telegram account. No chat text or media is stored."""
 
 import sqlite3
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
+
+
+def status_lines(settings):
+    """Report only configured routes. Never open a Telegram session to look up names."""
+    path = settings.database
+    empty = "No saved progress for these chats yet."
+    if not path.exists():
+        yield empty
+        return
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='cursors'").fetchone():
+            yield empty
+            return
+        routes = db.execute(
+            """SELECT account, destination, source, mode, last_id FROM cursors
+               ORDER BY account, destination, source, mode"""
+        )
+        counts = db.execute(
+            "SELECT account, destination, count(*) FROM deliveries GROUP BY account, destination"
+        )
+        targets = {
+            (account, dest): [f"  Saved deliveries: {count}"]
+            for account, dest, count in counts
+            if dest in settings.destinations
+        }
+        for account, dest, source, mode, last_id in routes:
+            if dest in settings.destinations and source in settings.sources:
+                targets.setdefault((account, dest), ["  Saved deliveries: 0"]).append(
+                    f"  From {source} | {mode} | Last scanned ID: {last_id}"
+                )
+    if not targets:
+        yield empty
+    for (account, dest), lines in sorted(targets.items()):
+        yield f"Account {account} | Destination {dest}"
+        yield from lines
 
 
 @contextmanager
 def open_progress(path: Path, account: int, *, preview: bool = False):
     # Preview uses a disposable SQLite snapshot so duplicates within the preview
     # are counted exactly as in a real run, even for very large histories.
-    with closing(sqlite3.connect("" if preview else path)) as db:
+    with ExitStack() as stack:
+        if not preview:
+            # Keep the sender lock across commits without blocking read-only status.
+            # SQLite releases it on process exit, even after an interrupted send.
+            lock = stack.enter_context(closing(sqlite3.connect(f"{path}.lock", timeout=0)))
+            lock.execute("BEGIN EXCLUSIVE")
+        db = stack.enter_context(closing(sqlite3.connect("" if preview else path)))
         if preview and path.exists():
             with closing(
                 sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
             ) as original:
                 original.execute("SELECT * FROM sqlite_schema LIMIT 1").fetchone()
                 original.backup(db)
-        if not preview:
-            # A second sender must not race the first between sending and recording.
-            db.execute("PRAGMA locking_mode=EXCLUSIVE")
-            db.execute("BEGIN EXCLUSIVE")
         yield Progress(db, account, preview)
 
 

@@ -5,24 +5,36 @@ import asyncio
 import os
 import sqlite3
 import sys
+from datetime import date
 from getpass import getpass
 from pathlib import Path
 
 from telethon import TelegramClient, errors
 
 from . import __version__
-from .collector import Collector
+from .collector import ALL_MEDIA, Collector, Filters
 from .config import ConfigError, Settings, create_config, load_config
-from .state import open_progress
+from .state import open_progress, status_lines
 
 COMMANDS = {
     "init": "Create a new configuration file.",
     "check": "Check your local settings without connecting to Telegram.",
+    "status": "Show saved progress without connecting to Telegram.",
     "dialogs": "List available chats and their IDs.",
     "preview": "Preview a history sync without sending messages.",
     "history": "Copy past photos and videos, resuming where you left off.",
     "watch": "Copy new photos and videos as they arrive.",
 }
+
+
+def day(value):
+    try:
+        parsed = date.fromisoformat(value)
+        if parsed.isoformat() == value:
+            return parsed
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("Use a calendar date in YYYY-MM-DD format.")
 
 
 def parse_args(argv):
@@ -44,10 +56,28 @@ def parse_args(argv):
     parser.add_argument("--version", action="version", version=f"tgc {__version__}")
     commands = parser.add_subparsers(title="commands", dest="command", metavar="COMMAND")
     for name, help_text in COMMANDS.items():
-        commands.add_parser(
+        command = commands.add_parser(
             name, parents=[config], help=help_text, description=help_text, allow_abbrev=False
         )
+        command.set_defaults(media="all", since=None, until=None)
+        if name in {"preview", "history", "watch"}:
+            command.add_argument(
+                "--media",
+                choices=("all", "photo", "video"),
+                default="all",
+                help="Select photos, videos, or both (default: all).",
+            )
+        if name in {"preview", "history"}:
+            for flag, bound in (("--since", "First"), ("--until", "Last")):
+                command.add_argument(
+                    flag,
+                    type=day,
+                    metavar="YYYY-MM-DD",
+                    help=f"{bound} day to include (UTC).",
+                )
     args = parser.parse_args(argv)
+    if args.command and args.since and args.until and args.since > args.until:
+        parser.error("--since cannot be later than --until.")
     if not args.command:
         parser.print_help()
     return args
@@ -70,7 +100,7 @@ def show_routes(settings: Settings, dialogs: dict) -> None:
         print(label + ": " + ", ".join(f"{chat_name(dialogs[i])} ({i})" for i in ids))
 
 
-async def sync(settings: Settings, command: str):
+async def sync(settings: Settings, command: str, filters: Filters):
     client = TelegramClient(
         str(settings.session),
         settings.api_id,
@@ -93,6 +123,13 @@ async def sync(settings: Settings, command: str):
             return
 
         show_routes(settings, {d.id: d for d in dialogs})
+        if filters != ALL_MEDIA:
+            mode = "watch" if command == "watch" else "history"
+            print(
+                "Selection: "
+                + filters.scope(mode)
+                + (" (UTC)" if filters.since or filters.until else "")
+            )
         preview = command == "preview"
         if preview:
             print("Preview only. No messages will be sent.")
@@ -100,7 +137,7 @@ async def sync(settings: Settings, command: str):
             print("Watching for new media. Press Ctrl+C to stop.", flush=True)
         account = (await client.get_me()).id
         with open_progress(settings.database, account, preview=preview) as progress:
-            collector = Collector(client, settings, progress)
+            collector = Collector(client, settings, progress, filters)
             stats = await collector.run(watch=command == "watch")
         if preview:
             print(f"Preview complete. Messages to send: {stats.delivered}.")
@@ -121,6 +158,10 @@ def main(argv=None):
             print(f"Created {path}. Add your API credentials, then run 'tgc dialogs'.")
             return 0
         settings = load_config(path, dialogs_only=args.command == "dialogs")
+        if args.command == "status":
+            for line in status_lines(settings):
+                print(line)
+            return 0
         if args.command == "check":
             print(
                 f"Configuration is valid. Sources: {len(settings.sources)}. "
@@ -130,7 +171,8 @@ def main(argv=None):
         # Telethon creates a session file containing the account's authorization key.
         previous_mask = os.umask(0o077)
         try:
-            asyncio.run(sync(settings, args.command))
+            filters = Filters(args.media, args.since, args.until)
+            asyncio.run(sync(settings, args.command, filters))
         finally:
             os.umask(previous_mask)
         return 0

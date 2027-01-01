@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
 
 from telethon import errors
 
@@ -41,15 +42,46 @@ def media_info(message, source):
     return key, size
 
 
+@dataclass(frozen=True)
+class Filters:
+    media: str = "all"
+    since: date | None = None
+    until: date | None = None
+
+    def scope(self, mode: str) -> str:
+        # Never let a narrow run advance a broader run. Keep 0.3 cursors intact.
+        if self.since or self.until:
+            return f"{mode} {self.media} {self.since or '*'}..{self.until or '*'}"
+        return mode if self.media == "all" else f"{mode} {self.media}"
+
+    def matches(self, message) -> bool:
+        if self.media != "all" and not getattr(message, self.media):
+            return False
+        if not (self.since or self.until):
+            return True
+        stamp = getattr(message, "date", None)
+        if not stamp:
+            return False
+        day = stamp.astimezone(UTC).date()
+        return (self.since or date.min) <= day <= (self.until or date.max)
+
+
+ALL_MEDIA = Filters()
+
+
 @dataclass
 class Stats:
     scanned: int = 0
     delivered: int = 0
     duplicates: int = 0
+    filtered: int = 0
 
 
 class Collector:
-    def __init__(self, client, settings: Settings, progress: Progress):
+    def __init__(
+        self, client, settings: Settings, progress: Progress, filters: Filters = ALL_MEDIA
+    ):
+        self.filters = filters
         self.client = client
         self.settings = settings
         self.progress = progress
@@ -61,6 +93,9 @@ class Collector:
         for message in messages:
             info = media_info(message, source)
             if info:
+                if not self.filters.matches(message):
+                    self.stats.filtered += 1
+                    continue
                 key, size = info
                 media.append((message, key, size))
         if mode == "history":
@@ -82,25 +117,39 @@ class Collector:
                 if not self.preview:
                     await asyncio.sleep(1)
 
-        self.progress.advance(mode, source, self.settings.destinations, messages[-1].id)
+        self.progress.advance(
+            self.filters.scope(mode), source, self.settings.destinations, messages[-1].id
+        )
         self.stats.scanned += len(messages)
         label = "Would send" if self.preview else "Sent"
+        filtered = f" | Filtered out: {self.stats.filtered}" if self.filters != ALL_MEDIA else ""
         print(
             f"Scanned: {self.stats.scanned} | {label}: {self.stats.delivered} | "
-            f"Duplicates skipped: {self.stats.duplicates}",
+            f"Duplicates skipped: {self.stats.duplicates}{filtered}",
             flush=True,
         )
 
-    async def _latest(self, source):
-        messages = await self.client.get_messages(source, limit=1)
+    async def _latest(self, source, before=None):
+        # Telegram's offset_date is exclusive. Resolve day boundaries to message
+        # IDs once, so a short date range need not page through years of history.
+        options = {"offset_date": datetime.combine(before, time.min, UTC)} if before else {}
+        messages = await self.client.get_messages(source, limit=1, **options)
         return messages[0].id if messages else 0
 
     async def _scan(self, source, mode):
-        positions = self.progress.positions(mode, source)
+        positions = self.progress.positions(self.filters.scope(mode), source)
         lower = min(positions.get(d, 0) for d in self.settings.destinations)
         if mode == "history":
             # A fixed upper bound lets history finish even in a busy chat.
-            latest = await self._latest(source)
+            # Do not pass dates outside Telegram’s lifetime to its timestamp API.
+            today = datetime.now(UTC).date()
+            since, until = self.filters.since, self.filters.until
+            if (since and since > today) or (until and until.year < 2013):
+                return
+            end = until + timedelta(days=1) if until and until < today else None
+            latest = await self._latest(source, before=end)
+            if latest > lower and since and since.year >= 2013:
+                lower = max(lower, await self._latest(source, before=since))
             if latest <= lower:
                 return
             options = {"max_id": latest + 1, "limit": None}
@@ -123,10 +172,12 @@ class Collector:
         if mode == "watch":
             # Establish all new routes before spending time on the first backlog.
             for source in self.settings.sources:
-                positions = self.progress.positions(mode, source)
+                positions = self.progress.positions(self.filters.scope(mode), source)
                 missing = [d for d in self.settings.destinations if d not in positions]
                 if missing:
-                    self.progress.advance(mode, source, missing, await self._latest(source))
+                    self.progress.advance(
+                        self.filters.scope(mode), source, missing, await self._latest(source)
+                    )
         for source in self.settings.sources:
             await self._scan(source, mode)
 

@@ -13,6 +13,7 @@ from telethon.network.connection.connection import Connection
 
 from telegram_collector.__main__ import main
 from telegram_collector.config import ConfigError, load_config
+from telegram_collector.state import open_progress
 
 
 class CommandTests(unittest.TestCase):
@@ -165,4 +166,47 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Messages sent: 0", text)
         self.assertTrue(db.exists())
+        self.client.send_message.assert_not_awaited()
+
+    def test_invalid_filters_fail_before_login(self):
+        self.config()
+        for command in (
+            "preview --media document",
+            "history --since 2026-02-29",
+            "preview --until 20260701",
+            "watch --since 2026-01-01",
+            "history --since 2026-07-31 --until 2026-07-01",
+        ):
+            with self.subTest(command=command):
+                code, text = self.cli(*command.split(), "--config", str(self.path))
+                self.assertEqual(code, 2)
+                self.assertTrue(text.isascii())
+        self.create_client.assert_not_called()
+
+    def test_filter_summary_and_read_only_status(self):
+        self.config()
+        settings = load_config(self.path)
+        switches = ("--config", str(self.path))
+        code, text = self.cli(*switches, "status")
+        self.assertEqual(code, 0)
+        self.assertIn("No saved progress", text)
+        self.assertEqual(list(self.root.iterdir()), [self.path])
+
+        for account in (88, 89):
+            with open_progress(settings.database, account) as progress:
+                progress.record(-2, "video:91")
+                progress.advance("history photo", -1, [-2], 42)
+                progress.advance("watch", -4, [-3], 999)
+        before = settings.database.read_bytes()
+        code, text = self.cli("status", *switches)
+        self.assertEqual(code, 0)
+        for item in ("Account 88", "Account 89", "history photo", "Last scanned ID: 42"):
+            self.assertIn(item, text)
+        for private in ("b" * 32, "video:91", "999"):
+            self.assertNotIn(private, text)
+        self.assertEqual(settings.database.read_bytes(), before)
+        self.create_client.assert_not_called()
+        code, text = self.cli("preview", "--media", "video", "--since", "2026-07-01", *switches)
+        self.assertEqual(code, 0)
+        self.assertIn("video 2026-07-01..* (UTC)", text)
         self.client.send_message.assert_not_awaited()

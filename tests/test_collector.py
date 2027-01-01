@@ -3,17 +3,18 @@ import io
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing, redirect_stdout
+from contextlib import redirect_stdout
 from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace as Obj
 from unittest.mock import AsyncMock, patch
 
 from telethon import errors
 
-from telegram_collector.collector import Collector, media_info
+from telegram_collector.collector import ALL_MEDIA, Collector, Filters, media_info
 from telegram_collector.config import Settings
-from telegram_collector.state import open_progress
+from telegram_collector.state import open_progress, status_lines
 
 
 def message(index, *, video=None, photo=None, size=1, **kwargs):
@@ -32,8 +33,11 @@ class FakeClient:
         self.calls = []
         self.send_message = AsyncMock()
 
-    async def get_messages(self, source, limit):
-        return self.chats[source][-limit:][::-1]
+    async def get_messages(self, source, limit, offset_date=None):
+        items = self.chats[source]
+        if offset_date:
+            items = [m for m in items if getattr(m, "date", None) and m.date < offset_date]
+        return items[-limit:][::-1]
 
     async def iter_messages(self, source, *, min_id, reverse, limit, max_id=None):
         self.calls.append((source, min_id, max_id, limit, reverse))
@@ -62,9 +66,9 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         )
         self.stdout = self.enterContext(redirect_stdout(io.StringIO()))
 
-    async def run_history(self, *, account=1, preview=False):
+    async def run_history(self, *, account=1, preview=False, filters=ALL_MEDIA):
         with open_progress(self.cfg.database, account, preview=preview) as store:
-            return await Collector(self.client, self.cfg, store).run()
+            return await Collector(self.client, self.cfg, store, filters).run()
 
     async def test_history_streams_once_and_resumes_instead_of_reloading(self):
         self.client.chats[-10] = [message(i) for i in range(1, 2501)]
@@ -160,6 +164,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await Collector(self.client, self.cfg, store).run(watch=True)
             self.assertEqual(store.positions("watch", -10), {-20: 0})
+            self.assertIn("Saved deliveries: 0", "\n".join(status_lines(self.cfg)))
         self.sleep.assert_awaited_once_with(5)
 
     async def test_watch_resumes_in_order_and_shares_receipts_with_history(self):
@@ -193,11 +198,12 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
     async def test_active_session_prevents_another_sender_from_racing(self):
         with open_progress(self.cfg.database, 1) as store:
             store.record(-20, "photo:5")
+            self.assertIn("Saved deliveries: 1", "\n".join(status_lines(self.cfg)))
             with (
-                closing(sqlite3.connect(self.cfg.database, timeout=0)) as second,
                 self.assertRaisesRegex(sqlite3.OperationalError, "locked"),
+                open_progress(self.cfg.database, 2),
             ):
-                second.execute("BEGIN EXCLUSIVE")
+                self.fail("a second sender acquired the writer lock")
         with open_progress(self.cfg.database, 1) as store:
             self.assertTrue(store.delivered(-20, "photo:5"))
 
@@ -214,3 +220,46 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(store.positions("watch", -10), {-20: 100})
             await collector._round("watch")
             self.assertEqual(self.client.transfers, [(-20, 2), (-20, 101)])
+
+    async def test_filtered_history_and_preview_share_receipts_but_not_positions(self):
+        self.client.chats[-10] = [message(1, video=1), message(2, photo=2), message(3, photo=2)]
+        photos = Filters(media="photo")
+        stats = await self.run_history(filters=photos, preview=True)
+        self.assertEqual((stats.delivered, stats.duplicates, stats.filtered), (1, 1, 1))
+        self.assertFalse(self.cfg.database.exists())
+        self.assertEqual((await self.run_history(filters=photos)).delivered, 1)
+        self.assertEqual((await self.run_history(filters=photos)).scanned, 0)
+        self.assertEqual((await self.run_history()).delivered, 1)
+        self.assertEqual((await self.run_history(filters=Filters(media="video"))).duplicates, 1)
+        self.assertEqual(self.client.transfers, [(-20, 2), (-20, 1)])
+
+    async def test_inclusive_utc_range_then_wider_history(self):
+        start = datetime(2024, 7, 1, tzinfo=UTC)
+        finish = datetime(2024, 8, 1, tzinfo=UTC)
+        local = timezone(timedelta(hours=8))
+        times = [start - timedelta(seconds=1), start, finish - timedelta(seconds=1), finish]
+        self.client.chats[-10] = [
+            message(i, photo=i, date=t.astimezone(local)) for i, t in enumerate(times, 1)
+        ] + [message(5, photo=5)]
+        july = Filters("photo", start.date(), date(2024, 7, 31))
+        await self.run_history(filters=july)
+        self.assertEqual(self.client.calls, [(-10, 1, 4, None, True)])
+        self.assertEqual(self.client.transfers, [(-20, 2), (-20, 3)])
+        self.assertEqual((await self.run_history(filters=july)).scanned, 0)
+        await self.run_history(filters=Filters(since=start.date()))
+        await self.run_history(filters=Filters(until=start.date()))
+        self.assertEqual(self.client.transfers[-2:], [(-20, 4), (-20, 1)])
+        self.assertEqual((await self.run_history()).delivered, 1)
+
+    async def test_watch_filters_do_not_skip_each_others_backlogs(self):
+        with open_progress(self.cfg.database, 1) as store:
+            photos = Collector(self.client, self.cfg, store, Filters(media="photo"))
+            videos = Collector(self.client, self.cfg, store, Filters(media="video"))
+            await photos._round("watch")
+            await videos._round("watch")
+            self.client.chats[-10] = [message(1, video=1), message(2, photo=2)]
+            await photos._round("watch")
+            self.assertEqual(store.positions("watch video", -10), {-20: 0})
+            await videos._round("watch")
+        self.assertEqual(self.client.transfers, [(-20, 2), (-20, 1)])
+        self.assertEqual((await self.run_history()).delivered, 0)
