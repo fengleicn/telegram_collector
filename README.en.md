@@ -2,11 +2,21 @@
 
 [简体中文](https://github.com/fengleicn/telegram_collector/blob/master/README.md) · English · [PyPI](https://pypi.org/project/telegram-collector/) · [Releases](https://github.com/fengleicn/telegram_collector/releases) · [Report an issue](https://github.com/fengleicn/telegram_collector/issues)
 
-`tgc` copies photos, videos and captions between chats using your Telegram account. Filter past messages by date and media type, or watch for new posts. Media stays on Telegram. A local SQLite database tracks progress and the IDs of delivered media.
+A group trip leaves photos in two chats. You want one archive, including captions, without sending the same photo twice. **Telegram Collector** runs under your own Telegram account. Point it at the source chats, preview the result, then choose what to copy.
 
-![A preview scans 14 messages across two chats, skips two duplicates and estimates 12 deliveries](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/preview.png)
+![An offline preview scans 14 messages and estimates 12 deliveries](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/preview.png)
 
-All screenshots use simulated data offline. Here, two source chats contain 14 messages. After deduplication, 12 would go to the archive. `Would send` is an estimate. **A preview sends nothing.**
+Here the two sources contain 14 messages and two duplicates. **`Would send: 12` is an estimate. The preview sends nothing.** All screenshots use offline examples.
+
+| Goal | Command | Effect |
+| --- | --- | --- |
+| Check settings or read progress | `tgc check` · `tgc status` | Local only |
+| Look up chat IDs | `tgc dialogs` | Connects to Telegram |
+| Count deliveries | `tgc preview` | Reads history using a temporary progress database |
+| Copy past media | `tgc history` | Sends matching photos, videos and captions |
+| Follow new posts | `tgc watch` | Sends new matches until you press Ctrl+C |
+
+> **Check the audience first.** Every source goes to every destination. Only copy material you have permission to share with all recipients. Keep the configuration and login session private.
 
 ## Install and configure
 
@@ -35,7 +45,7 @@ dest_dialog_ids = -1009876543210
 poll_interval = 5
 ```
 
-**Every source feeds every destination.** A chat cannot be both a source and a destination. Make sure you can post in every destination and have permission to share the content with everyone there.
+A chat cannot be both a source and a destination. Make sure you can post in every destination.
 
 ## Preview and sync
 
@@ -70,8 +80,24 @@ tgc status
 - Each filter has its own scan position. All filters share delivery records. For each account and destination, the tool checks the media type and Telegram media ID. Uploading the same file again can give it a new ID.
 - The tool records each successful delivery immediately and advances the scan position after the whole batch completes. It waits out rate limits. After an interruption, rerun the same command. A retry can send a duplicate if the process stopped after Telegram accepted a message but before the tool recorded it.
 
+### What happens if you run it again?
+
+The July filter picked out seven photos. Run `tgc preview` without filters on the same data. Nine entries are now duplicates, leaving five deliveries. After sending those five with `tgc history`, a fresh preview reports zero.
+
+![Unfiltered preview after the seven July photos, with five remaining deliveries](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/remaining.png)
+
+[July filter results](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/july.png) · [Final five deliveries and an empty preview](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/done.png) · [Command reference](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/commands.png)
+
 ## Privacy and permissions
 
 Protect `tg.ini` (API credentials), `tg_session.session` (login authorization) and `tg_session.tgc.sqlite3` (account, chat and media IDs and progress). Even a preview can update the login session. Keep these files and unredacted output private. Avoid sharing one session between processes. Deleting the database erases deduplication records and leaves sent messages in place.
 
-The tool rejects sources known to restrict forwarding. It skips protected messages, expiring media, auto-deleting messages, service messages and web previews. This independent project has no affiliation with or endorsement from Telegram. Follow the [Telegram API terms](https://core.telegram.org/api/terms) and respect privacy and copyright.
+The tool rejects sources known to restrict forwarding and skips protected messages, expiring media, auto-deleting messages, service messages and web previews. These checks cannot establish copyright or consent. Media stays on Telegram. SQLite holds progress and delivery IDs.
+
+## Credits and rights
+
+Thanks to the [Telethon](https://docs.telethon.dev/) maintainers for a Python interface that makes Telegram’s asynchronous API approachable. This is an independent project. Telegram and Telethon do not operate or endorse it. Names and trademarks belong to their respective owners. This repository does not include a separate redistribution license. Please contact me about permission before redistributing the code.
+
+Follow the [Telegram API terms](https://core.telegram.org/api/terms) and [terms of service](https://telegram.org/tos). Access to a chat gives you no automatic right to republish its contents. The tool grants no rights in messages or media. Respect forwarding restrictions, privacy and consent.
+
+For concerns about this repository or the examples, email [673319230@qq.com](mailto:673319230@qq.com) with the relevant link and a brief explanation. I’ll investigate and remove or correct affected material where appropriate. Never send login codes, session files or private chat exports. I cannot access or delete messages copied by other users.

@@ -85,19 +85,19 @@ class Collector:
         self.client = client
         self.settings = settings
         self.progress = progress
-        self.preview = progress.preview
         self.stats = Stats()
 
     async def _deliver(self, source, mode, messages, positions):
         media = []
         for message in messages:
             info = media_info(message, source)
-            if info:
-                if not self.filters.matches(message):
-                    self.stats.filtered += 1
-                    continue
-                key, size = info
-                media.append((message, key, size))
+            if not info:
+                continue
+            if not self.filters.matches(message):
+                self.stats.filtered += 1
+                continue
+            key, size = info
+            media.append((message, key, size))
         if mode == "history":
             media.sort(key=lambda item: item[2], reverse=True)
 
@@ -108,20 +108,20 @@ class Collector:
                 if self.progress.delivered(dest, key):
                     self.stats.duplicates += 1
                     continue
-                if not self.preview:
+                if not self.progress.preview:
                     await self.client.send_message(entity=dest, message=message)
                 # A later destination may fail. Save each confirmed delivery
                 # immediately, but only move the cursor after the whole batch.
                 self.progress.record(dest, key)
                 self.stats.delivered += 1
-                if not self.preview:
+                if not self.progress.preview:
                     await asyncio.sleep(1)
 
         self.progress.advance(
             self.filters.scope(mode), source, self.settings.destinations, messages[-1].id
         )
         self.stats.scanned += len(messages)
-        label = "Would send" if self.preview else "Sent"
+        label = "Would send" if self.progress.preview else "Sent"
         filtered = f" | Filtered out: {self.stats.filtered}" if self.filters != ALL_MEDIA else ""
         print(
             f"Scanned: {self.stats.scanned} | {label}: {self.stats.delivered} | "
@@ -136,8 +136,7 @@ class Collector:
         messages = await self.client.get_messages(source, limit=1, **options)
         return messages[0].id if messages else 0
 
-    async def _scan(self, source, mode):
-        positions = self.progress.positions(self.filters.scope(mode), source)
+    async def _scan(self, source, mode, positions):
         lower = min(positions.get(d, 0) for d in self.settings.destinations)
         if mode == "history":
             # A fixed upper bound lets history finish even in a busy chat.
@@ -169,17 +168,24 @@ class Collector:
             await self._deliver(source, mode, batch, positions)
 
     async def _round(self, mode):
-        if mode == "watch":
-            # Establish all new routes before spending time on the first backlog.
+        scope = self.filters.scope(mode)
+        if mode == "history":
             for source in self.settings.sources:
-                positions = self.progress.positions(self.filters.scope(mode), source)
-                missing = [d for d in self.settings.destinations if d not in positions]
-                if missing:
-                    self.progress.advance(
-                        self.filters.scope(mode), source, missing, await self._latest(source)
-                    )
+                await self._scan(source, mode, self.progress.positions(scope, source))
+            return
+
+        # Establish all new watch routes before spending time on the first backlog.
+        routes = {}
         for source in self.settings.sources:
-            await self._scan(source, mode)
+            positions = self.progress.positions(scope, source)
+            missing = [d for d in self.settings.destinations if d not in positions]
+            if missing:
+                latest = await self._latest(source)
+                self.progress.advance(scope, source, missing, latest)
+                positions.update(dict.fromkeys(missing, latest))
+            routes[source] = positions
+        for source, positions in routes.items():
+            await self._scan(source, mode, positions)
 
     async def run(self, *, watch=False):
         failures = 0

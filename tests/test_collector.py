@@ -207,6 +207,21 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         with open_progress(self.cfg.database, 1) as store:
             self.assertTrue(store.delivered(-20, "photo:5"))
 
+    async def test_adding_a_watch_destination_preserves_the_existing_backlog(self):
+        self.cfg = replace(self.cfg, destinations=(-20, -21))
+        self.client.chats[-10] = [message(1, photo=101), message(2, photo=102)]
+        with open_progress(self.cfg.database, 1) as store:
+            store.advance("watch", -10, [-20], 1)
+            collector = Collector(self.client, self.cfg, store)
+            with patch.object(store, "positions", wraps=store.positions) as read:
+                await collector._round("watch")
+                read.assert_called_once_with("watch", -10)
+            self.assertEqual(self.client.transfers, [(-20, 2)])
+            self.assertEqual(store.positions("watch", -10), {-20: 2, -21: 2})
+            self.client.chats[-10].append(message(3, photo=103))
+            await collector._round("watch")
+            self.assertEqual(self.client.transfers, [(-20, 2), (-20, 3), (-21, 3)])
+
     async def test_busy_watch_leaves_time_for_other_chats_and_resumes(self):
         self.cfg = replace(self.cfg, sources=(-10, -11))
         self.client.chats[-11] = []

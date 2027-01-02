@@ -5,6 +5,10 @@ from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
 
+def _read_only(path: Path):
+    return closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True))
+
+
 def status_lines(settings):
     """Report only configured routes. Never open a Telegram session to look up names."""
     path = settings.database
@@ -12,7 +16,7 @@ def status_lines(settings):
     if not path.exists():
         yield empty
         return
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+    with _read_only(path) as db:
         db.execute("BEGIN")
         if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='cursors'").fetchone():
             yield empty
@@ -53,9 +57,7 @@ def open_progress(path: Path, account: int, *, preview: bool = False):
             lock.execute("BEGIN EXCLUSIVE")
         db = stack.enter_context(closing(sqlite3.connect("" if preview else path)))
         if preview and path.exists():
-            with closing(
-                sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
-            ) as original:
+            with _read_only(path) as original:
                 original.execute("SELECT * FROM sqlite_schema LIMIT 1").fetchone()
                 original.backup(db)
         yield Progress(db, account, preview)
