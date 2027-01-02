@@ -1,125 +1,77 @@
 # Telegram Collector
 
-简体中文 · [English](https://github.com/fengleicn/telegram_collector/blob/master/README.en.md)　｜　[PyPI](https://pypi.org/project/telegram-collector/) · [版本记录](https://github.com/fengleicn/telegram_collector/releases) · [报错](https://github.com/fengleicn/telegram_collector/issues)
+简体中文 · [English](https://github.com/fengleicn/telegram_collector/blob/master/README.en.md) · [PyPI](https://pypi.org/project/telegram-collector/) · [版本下载](https://github.com/fengleicn/telegram_collector/releases) · [报告问题](https://github.com/fengleicn/telegram_collector/issues)
 
-同一张照片，棚拍群里发了一次，外拍群里又转了一次。把两个群的照片整理到一个归档群里，我只想留一份。
+`tgc` 用你的 Telegram 账号在聊天之间复制照片、视频和说明文字。你可以按日期和类型补历史消息，也可以持续同步新消息。媒体留在 Telegram，本地 SQLite 数据库记录进度和已发送的媒体标识。
 
-`tgc` 就是干这个的。它用你的 Telegram 账号，在你有权分享的聊天之间复制照片、视频和随附的说明。可以补以前的，也可以只收以后发的。文件留在 Telegram，电脑上只记同步进度和发送记录。
+![预览两个来源，扫描 14 条消息，跳过 2 条重复，预计发送 12 条](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/preview.png)
 
-![两个来源各 7 条，重复 2 条，归档群会收到 12 条。预览没有发送消息](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/preview.png)
+截图均为离线模拟。这里两个来源共 14 条消息，去重后预计发送 12 条。`Would send` 是预估数，**预览不会发送消息**。
 
-上面是我用两组测试消息跑出来的结果。Studio 和 Field 各 7 条，其中两项媒体的 Telegram ID 一样，所以 Archive 会收到 **12 条**。留意 `Would send`，跑到这里一条都没发。下面的截图接着用这批数据，所有聊天、账号和收发操作都在本地模拟。
+## 安装和配置
 
-## 先把群选对
-
-需要 Python 3.11 或更高版本。在自己能访问的私有目录里执行一遍，`init` 会新建 `tg.ini`，已有文件会保留。
+需要 Python 3.11 或更高版本。在只有自己能访问的目录里运行以下命令。`init` 创建 `tg.ini`，不会覆盖已有文件。
 
 ```sh
 python -m pip install --upgrade telegram-collector
-tgc --version
 tgc init
 ```
 
-> 本文的筛选参数和 `status` 从 **0.4.0** 开始支持。如果 `tgc --version` 显示 0.3.0，想先试新功能可以运行 `python -m pip install --upgrade git+https://github.com/fengleicn/telegram_collector.git@master`。
+1. 在 [my.telegram.org](https://my.telegram.org/) 的 **API development tools** 申请 `api_id` 和 `api_hash`，填进 `tg.ini`。先把两个聊天 ID 字段留空。
+2. 运行 `tgc dialogs` 查看聊天 ID。首次登录时输入带国家或地区代码的手机号和验证码。如果开启了两步验证，还需要输入密码。
+3. 把来源和目标的 ID 填进 `tg.ini`，保留负号，多个 ID 用英文逗号分隔。
 
-在 [my.telegram.org](https://my.telegram.org/) 的 **API development tools** 申请自己的 `api_id` 和 `api_hash`，填进 `tg.ini`。先把群号留空，运行 `tgc dialogs`。首次登录要填带区号的手机号、验证码，如果开了两步验证，还需要输入密码。
+![tgc dialogs 列出 Studio、Field 和 Archive 的聊天 ID](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/chatids.png)
 
-![tgc dialogs 列出 Studio、Field 和 Archive 三个群及各自的 ID](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/chatids.png)
-
-把前两个群的 ID 填到 `src_dialog_ids`，最后一个填到 `dest_dialog_ids`。负号也要复制。下面用的是示例值，请换成你自己的凭据和 ID。
+下面示例把 Studio 和 Field 的媒体复制到 Archive。请换成自己的凭据和聊天 ID。
 
 ```ini
 [default]
 api_id = 123456
 api_hash = YOUR_32_CHARACTER_API_HASH
 session_name = tg_session
-
 src_dialog_ids = -1001234567890, -1001234567891
 dest_dialog_ids = -1009876543210
 poll_interval = 5
-
-use_proxy = false
-proxy_ip = 127.0.0.1
-proxy_port = 7890
 ```
 
-**每个来源都会发到每个目标。** 如果再加一个归档群，上图的 12 条就会各发一份，共 24 次发送。同一个群不能同时当来源和目标。
+**每个来源都会发到每个目标。** 同一个聊天不能同时作为来源和目标。只复制有权分享给所有目标的内容，并确认你在每个目标都有发言权限。
 
-`tgc check` 可以离线查配置格式。接着跑一次 `tgc preview`，看清屏幕上的群名、ID 和预计条数。预览会连接 Telegram，使用进度库的临时副本，不会改正式进度。它也无法替你确认有没有发言权限。
-
-## 只要七月的照片
+## 预览与同步
 
 ```sh
+tgc check
 tgc preview --media photo --since 2026-07-01 --until 2026-07-31
 ```
 
-![七月范围内扫描到 10 条，过滤两条视频和一张重复照片，预计发送七张](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/july.png)
+`check` 离线检查配置。`preview` 连接 Telegram，使用进度库的临时副本，不改变已保存的进度。请核对来源、目标和预计发送数。预览无法验证发言权限。
 
-这次只扫到 10 条。两条是视频，另有一张照片重复了，最后剩 **7 张**。起止两天都算，按 **UTC** 划日。只填 `--since` 或 `--until` 也行。`--media` 可以填 `photo`、`video` 或 `all`，省略时两种都收。
-
-确认没选错群，再把 `preview` 换成 `history`。**从这一步开始会实际发送。**
+**运行 `history` 会实际发送消息。** 确认后沿用预览时的筛选条件，再用 `status` 离线查看进度。
 
 ```sh
 tgc history --media photo --since 2026-07-01 --until 2026-07-31
 tgc status
 ```
 
-![发送 7 张后，status 显示每个来源上次扫到的消息 ID 和目标累计成功条数](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/progress.png)
+![按日期筛选后发送 7 张照片，status 显示目标累计发送数和各来源的进度](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/progress.png)
 
-`status` 只读本地 SQLite，另开一个终端也能查。`Saved deliveries` 是这个账号向该目标累计成功的条数。`Last scanned ID` 是各来源上次整批处理完的位置，图里的 106 是消息编号，和发送条数无关。
+| 需要做什么 | 命令或参数 |
+| --- | --- |
+| 补全部历史照片和视频 | 先用 `tgc preview` 预览，确认后运行 `tgc history` |
+| 只收新视频 | `tgc watch --media video`，按 Ctrl+C 停止 |
+| 筛选类型 | `--media photo`、`--media video` 或默认的 `--media all` |
+| 限定日期 | 仅 `preview` 和 `history` 支持 `--since`、`--until`，可单独使用，按 UTC 计算，含起止当天 |
+| 换配置文件 | 任意命令都可加 `--config PATH`，相对会话路径从配置文件所在目录算起 |
+| 使用 SOCKS5 | 在 `tg.ini` 中设置 `use_proxy = true`，填写 `proxy_ip` 和 `proxy_port` |
 
-## 后来又想把其他的也留下
+## 续传和去重
 
-直接再跑 `tgc preview`，这次去掉筛选条件。七月那 7 张还在发送记录里。最初的 12 条只剩 **5 条** 要补。
+- 每组监听条件首次运行 `watch` 时从当前最新消息之后开始，默认每 5 秒检查一次。重跑原命令会补停机期间的消息。想收更早的内容，用 `history`。
+- 不同筛选条件分别保存扫描进度，共用发送记录。同一账号向同一目标发送时，按媒体类型和 Telegram 媒体 ID 去重。重新上传可能产生新 ID。
+- 每次发送成功后立即保存记录，整批完成后更新扫描进度。遇到限流会等待。中断后可重跑原命令。若 Telegram 已收到消息而本地尚未记下，重试可能重复发送。
 
-![取消筛选再次预览，14 条中跳过 9 次重复，只需补 5 条](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/remaining.png)
+## 隐私和权限
 
-```sh
-tgc history
-tgc preview
-```
+保护好 `tg.ini`（应用凭据）、`tg_session.session`（登录授权）和 `tg_session.tgc.sqlite3`（账号、聊天、媒体标识和进度）。预览也可能更新登录会话。请勿共享这些文件、公开未打码的输出或让多个进程共用会话。删除数据库会丢失去重记录，无法撤回已发送的消息。
 
-![补完最后 5 条后，同样的预览显示待发送 0 条](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/done.png)
-
-每种筛选条件单独记「读到了哪条」，所有条件共用「哪些已经发过」。所以先收照片再补视频，不用删数据库，也不用重新登录。
-
-## 以后只收新视频
-
-```sh
-tgc watch --media video
-```
-
-第一次启动这组监听时，从各来源当时的最新消息往后收。按 **Ctrl+C** 停止，下次用原命令启动就能补停机期间的消息。要收照片和视频，用 `tgc watch`。切换到一组全新的监听条件时，之前的空档可以用 `history` 补。日期参数只用于 `preview` 和 `history`。
-
-### 几个容易踩的坑
-
-- **同一张图怎么又来了？** 去重看媒体类型和 Telegram 媒体 ID。重新上传可能拿到新 ID。两个文件一样大也不会被当成同一份。
-- **第二个目标发失败了怎么办？** 修好权限后重跑原命令。每发成功一个目标就记一笔，整批完成才更新进度。Telegram 已收到、本地还没来得及记下就断线时，重试仍可能重复。
-- **看起来停住了？** 历史每批最多 100 条，批内先发较大的文件。监听时按消息顺序轮流读各个来源，每个来源每轮最多一批，默认每轮后等 5 秒。遇到限流按 Telegram 的要求等待，临时网络或服务错误会间隔 2、4、8 秒重试。
-- **几份配置怎么切换？** 每条命令都能加 `--config`，例如 `tgc preview --config ~/private/tg.ini`。相对会话路径从配置目录算起。要用 SOCKS5 就打开 `use_proxy`，填写主机和端口。请勿让多个同步进程共用一个会话。
-- **找不到命令？** 试试 `python -m telegram_collector --help`。从 0.2.x 升级时，旧参数和 `TelegramCollector` 类已移除，旧版没有发送记录可导入。只想收新消息就先用 `watch`。
-
-![tgc --help 完整英文命令列表](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/commands.png)
-
-## 哪些文件别发给别人
-
-`tg.ini` 里有应用凭据，`tg_session.session` 里有登录授权，即使只预览也可能更新会话。`tg_session.tgc.sqlite3` 记录账号、聊天、媒体标识和进度，删掉会丢失去重记录。旁边的 `.lock` 用来防止两个同步进程同时发送。不要把这些文件或未打码的输出提交到仓库。删除本地文件也不会撤回已经发到目标的消息。
-
-只复制有权分享给所有目标的内容。工具会拒绝已知禁止转发的来源，跳过受保护消息、限时媒体、自动删除消息、服务消息和网页预览。能看到内容不代表获得了转载许可。本项目由个人独立维护，与 Telegram 无官方关联或背书关系。请遵守 [Telegram API 条款](https://core.telegram.org/api/terms)、隐私和著作权要求。
-
-## 在本地跑测试
-
-使用临时数据库和模拟的 Telegram 客户端，全程无需登录。Windows PowerShell 下将激活命令换成 `.\.venv\Scripts\Activate.ps1`。
-
-```sh
-git clone https://github.com/fengleicn/telegram_collector.git
-cd telegram_collector
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -e . build twine ruff
-python -m unittest discover -s tests -v
-ruff check .
-ruff format --check .
-python -m build
-python -m twine check --strict dist/*
-```
+工具会拒绝已知禁止转发的来源，跳过受保护消息、限时媒体、自动删除消息、服务消息和网页预览。本项目与 Telegram 无官方关联或背书关系。请遵守 [Telegram API 条款](https://core.telegram.org/api/terms)，尊重隐私和著作权。

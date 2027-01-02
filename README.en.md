@@ -1,125 +1,77 @@
 # Telegram Collector
 
-[简体中文](https://github.com/fengleicn/telegram_collector/blob/master/README.md) · English　｜　[PyPI](https://pypi.org/project/telegram-collector/) · [Releases](https://github.com/fengleicn/telegram_collector/releases) · [Report a bug](https://github.com/fengleicn/telegram_collector/issues)
+[简体中文](https://github.com/fengleicn/telegram_collector/blob/master/README.md) · English · [PyPI](https://pypi.org/project/telegram-collector/) · [Releases](https://github.com/fengleicn/telegram_collector/releases) · [Report an issue](https://github.com/fengleicn/telegram_collector/issues)
 
-A photographer posts a shot in the studio chat. Someone forwards it to the field crew. I want both chats to feed the same archive, and I only want to see that shot once.
+`tgc` copies photos, videos and captions between chats using your Telegram account. Filter past messages by date and media type, or watch for new posts. Media stays on Telegram. A local SQLite database tracks progress and the IDs of delivered media.
 
-`tgc` copies photos, videos and their captions between Telegram chats using your own account. You can catch up on older posts or leave it running for new ones. The media stays on Telegram. A local SQLite database keeps track of what went where.
+![A preview scans 14 messages across two chats, skips two duplicates and estimates 12 deliveries](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/preview.png)
 
-![Studio and Field contain 14 messages. Two share a media ID with another post, leaving 12 deliveries.](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/preview.png)
+All screenshots use simulated data offline. Here, two source chats contain 14 messages. After deduplication, 12 would go to the archive. `Would send` is an estimate. **A preview sends nothing.**
 
-Here's a run with two test chats, Studio and Field. Seven posts each, two items in common. That leaves **12 messages** for Archive. The words to look for are `Would send`. So far, nothing has been posted. All the screenshots below come from the same CLI run with simulated accounts, chats and deliveries.
+## Install and configure
 
-## Pick the right chats
-
-Use Python 3.11 or later. Run these commands in a private folder. `init` creates `tg.ini` and leaves any existing file alone.
+Use Python 3.11 or later. Run these commands in a private directory. `init` creates `tg.ini` and leaves any existing file untouched.
 
 ```sh
 python -m pip install --upgrade telegram-collector
-tgc --version
 tgc init
 ```
 
-> Filters and `status` require **0.4.0** or later. If `tgc --version` reports 0.3.0, you can try the new commands with `python -m pip install --upgrade git+https://github.com/fengleicn/telegram_collector.git@master`.
+1. Get your `api_id` and `api_hash` from **API development tools** at [my.telegram.org](https://my.telegram.org/). Enter them in `tg.ini`. Leave both chat ID fields blank for now.
+2. Run `tgc dialogs` to list chat IDs. The first sign-in asks for your phone number with country code, your login code and your two-step verification password if enabled.
+3. Enter the source and destination IDs in `tg.ini`. Keep any minus signs and separate multiple IDs with commas.
 
-Get your own `api_id` and `api_hash` from **API development tools** at [my.telegram.org](https://my.telegram.org/). Put them in `tg.ini` and leave the chat IDs blank for now. Run `tgc dialogs`. On first sign-in, enter your phone number including the country code, your login code and your two-step verification password if you use one.
+![tgc dialogs lists the chat IDs for Studio, Field and Archive](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/chatids.png)
 
-![tgc dialogs lists the IDs of Studio, Field and Archive](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/chatids.png)
-
-Put the first two IDs in `src_dialog_ids` and the last one in `dest_dialog_ids`. Keep the minus signs. Replace the sample credentials and IDs below with yours.
+This example copies media from Studio and Field to Archive. Replace the credentials and chat IDs with your own.
 
 ```ini
 [default]
 api_id = 123456
 api_hash = YOUR_32_CHARACTER_API_HASH
 session_name = tg_session
-
 src_dialog_ids = -1001234567890, -1001234567891
 dest_dialog_ids = -1009876543210
 poll_interval = 5
-
-use_proxy = false
-proxy_ip = 127.0.0.1
-proxy_port = 7890
 ```
 
-**Every source feeds every destination.** Add a second empty archive to this example and each of the 12 messages goes to both archives, for 24 deliveries. A chat can only appear on one side.
+**Every source feeds every destination.** A chat cannot be both a source and a destination. Make sure you can post in every destination and have permission to share the content with everyone there.
 
-Run `tgc check` to validate the file offline. Then run `tgc preview` and double-check the chat names, IDs and expected count. Preview signs in to Telegram and works on a disposable copy of the progress database. Your saved positions stay put. You still need permission to post in each destination.
-
-## Start with July's photos
+## Preview and sync
 
 ```sh
+tgc check
 tgc preview --media photo --since 2026-07-01 --until 2026-07-31
 ```
 
-![Of ten messages in July, two are videos and one photo repeats. Seven photos would be sent.](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/july.png)
+`check` validates the configuration offline. `preview` connects to Telegram and uses a temporary copy of the database, leaving your saved progress intact. Check the source and destination names, IDs and estimated count. A preview cannot verify posting permissions.
 
-Ten messages fall in July. Two are videos and one photo appears twice. That leaves **seven photos**. Both dates are inclusive and days start at midnight **UTC**. You can leave either end open. `--media` accepts `photo`, `video` or `all`. It defaults to both types.
-
-Happy with that list? Replace `preview` with `history`, keeping the same filters. **This next command sends messages.**
+**Running `history` sends messages.** When ready, use the same filters, then check saved progress offline with `status`.
 
 ```sh
 tgc history --media photo --since 2026-07-01 --until 2026-07-31
 tgc status
 ```
 
-![Seven saved deliveries to Archive, with separate positions for the two source chats](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/progress.png)
+![Seven photos sent for July, followed by the delivery count and last scanned message ID for each source](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/progress.png)
 
-You can run `status` in another terminal while the sync is running. It reads local SQLite data without signing in. `Saved deliveries` counts successful deliveries for that account and destination across all filters. `Last scanned ID` marks the end of the last completed batch for a source. The 106 in the screenshot is a message ID.
+| Task | Command or option |
+| --- | --- |
+| Copy all past photos and videos | Review `tgc preview`, then run `tgc history` |
+| Watch for new videos | `tgc watch --media video`. Press Ctrl+C to stop. |
+| Choose media types | `--media photo`, `--media video` or the default `--media all` |
+| Limit the date range | Use either or both of `--since` and `--until` with `preview` or `history`. Both dates are inclusive in UTC. |
+| Use another configuration | Add `--config PATH` to any command. Relative session paths resolve from the configuration directory. |
+| Use SOCKS5 | Set `use_proxy = true` in `tg.ini` and fill in `proxy_ip` and `proxy_port`. |
 
-## What if I want the rest later?
+## Resuming and deduplication
 
-Run `tgc preview` again with no filters. Of the original twelve, seven are already in Archive. That leaves **five**.
+- The first time you run `watch` with a given filter, it starts after the latest message. It checks every five seconds by default. Run the same command again to catch up after a stop. Use `history` for earlier posts.
+- Each filter has its own scan position. All filters share delivery records. For each account and destination, the tool checks the media type and Telegram media ID. Uploading the same file again can give it a new ID.
+- The tool records each successful delivery immediately and advances the scan position after the whole batch completes. It waits out rate limits. After an interruption, rerun the same command. A retry can send a duplicate if the process stopped after Telegram accepted a message but before the tool recorded it.
 
-![A full preview now skips nine posts and finds five left to send](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/remaining.png)
+## Privacy and permissions
 
-```sh
-tgc history
-tgc preview
-```
+Protect `tg.ini` (API credentials), `tg_session.session` (login authorization) and `tg_session.tgc.sqlite3` (account, chat and media IDs and progress). Even a preview can update the login session. Keep these files and unredacted output private. Avoid sharing one session between processes. Deleting the database erases deduplication records and leaves sent messages in place.
 
-![After sending the last five, preview shows zero pending deliveries](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/done.png)
-
-Each set of filters keeps its own reading position. They all share the same delivery records. This lets you go back for the videos without sending July's photos again.
-
-## Keep up with new videos
-
-```sh
-tgc watch --media video
-```
-
-The first time you watch with a particular filter, you start at the newest message in each source. Stop with **Ctrl+C**. Run the same command to pick up posts that arrived while you were away. Use `tgc watch` to follow both media types. If you switch to a new filter or start watching some time after a history run, use `history` to fill the gap. Date options apply to `preview` and `history` only.
-
-### Things worth knowing before a long run
-
-- **Why did the same photo show up twice?** Matching uses the media type and Telegram media ID. Uploading a file again may give it a new ID. Matching file sizes alone never cause two files to be merged.
-- **Only one archive received a post.** Fix the permissions and repeat the command. The tool records each successful delivery immediately and moves the reading position after the whole batch completes. A crash between Telegram accepting a post and the local write can still cause a duplicate.
-- **Is it stuck?** History processes up to 100 messages at a time, larger files first within a batch. Watch takes one batch per source in message order and waits five seconds between rounds by default. The client respects Telegram's wait times and retries temporary network and server errors after 2, 4 and 8 seconds.
-- **Multiple configurations?** Every command takes `--config`, for example `tgc preview --config ~/private/tg.ini`. Relative session paths start in the configuration directory. For SOCKS5, enable `use_proxy` and set the host and port. Use one sender per session.
-- **Command missing?** Try `python -m telegram_collector --help`. If you're upgrading from 0.2.x, the old flags and `TelegramCollector` class are gone. That version kept no delivery records to import. Start with `watch` if you only want new posts.
-
-![The full English command list from tgc --help](https://raw.githubusercontent.com/fengleicn/telegram_collector/master/docs/commands.png)
-
-## Keep these files private
-
-`tg.ini` holds app credentials and `tg_session.session` authorizes your account. Even a preview may update the session. `tg_session.tgc.sqlite3` records account, chat and media identifiers along with progress. Deleting it loses the duplicate history. The adjacent `.lock` file keeps two senders from running at once. Keep these files and unredacted logs out of shared folders and repositories. Deleting local state does not retract messages already sent.
-
-Only copy material you have permission to share with everyone in the destination chats. The tool rejects known restricted sources and skips protected posts, expiring media, auto-deleting messages, service events and web previews. Access alone does not grant redistribution rights. This is an independent project with no Telegram affiliation or endorsement. Follow the [Telegram API terms](https://core.telegram.org/api/terms) and applicable privacy and copyright rules.
-
-## Run the tests
-
-The suite uses temporary databases and a simulated Telegram client. No real account is needed. In Windows PowerShell, activate the environment with `.\.venv\Scripts\Activate.ps1`.
-
-```sh
-git clone https://github.com/fengleicn/telegram_collector.git
-cd telegram_collector
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -e . build twine ruff
-python -m unittest discover -s tests -v
-ruff check .
-ruff format --check .
-python -m build
-python -m twine check --strict dist/*
-```
+The tool rejects sources known to restrict forwarding. It skips protected messages, expiring media, auto-deleting messages, service messages and web previews. This independent project has no affiliation with or endorsement from Telegram. Follow the [Telegram API terms](https://core.telegram.org/api/terms) and respect privacy and copyright.
